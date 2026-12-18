@@ -83,6 +83,7 @@ struct Tab {
     retries: u8,
     loading: bool,
     is_new_tab: bool,
+    nav_id: u64,
 }
 
 // ------------------------------------------------------------------------ app
@@ -356,6 +357,7 @@ impl App {
             retries: 0,
             loading: false,
             is_new_tab: false,
+            nav_id: 0,
         });
         if activate || self.tabs.len() == 1 {
             self.active = self.tabs.len() - 1;
@@ -480,11 +482,13 @@ impl App {
                     } else {
                         String::new()
                     };
+                    let mut nav_id = 0u64;
+                    let _ = args.NavigationId(&mut nav_id);
                     let allowed = rc_core::is_allowed_navigation(&uri);
                     if !allowed {
                         let _ = args.SetCancel(true);
                     }
-                    with_app(move |a| a.on_nav_starting(id, uri, allowed));
+                    with_app(move |a| a.on_nav_starting(id, nav_id, uri, allowed));
                 }
                 Ok(())
             }));
@@ -493,17 +497,19 @@ impl App {
 
             // -- navigation finished
             let h = NavigationCompletedEventHandler::create(Box::new(move |_s, args| {
-                let (ok, status) = match &args {
+                let (ok, status, nav_id) = match &args {
                     Some(a) => {
                         let mut b = BOOL(0);
                         let _ = a.IsSuccess(&mut b);
                         let mut s = COREWEBVIEW2_WEB_ERROR_STATUS(0);
                         let _ = a.WebErrorStatus(&mut s);
-                        (b.as_bool(), s.0)
+                        let mut nid = 0u64;
+                        let _ = a.NavigationId(&mut nid);
+                        (b.as_bool(), s.0, nid)
                     }
-                    None => (false, 0),
+                    None => (false, 0, 0),
                 };
-                with_app(move |a| a.on_nav_completed(id, ok, status));
+                with_app(move |a| a.on_nav_completed(id, nav_id, ok, status));
                 Ok(())
             }));
             let mut t = 0i64;
@@ -902,15 +908,18 @@ impl App {
         self.push_state();
     }
 
-    fn on_nav_starting(&mut self, id: u64, uri: String, allowed: bool) {
+    fn on_nav_starting(&mut self, id: u64, nav_id: u64, uri: String, allowed: bool) {
         self.trace(&format!(
-            "tab {id} nav starting: allowed={allowed} uri={uri:?}"
+            "tab {id} nav starting: nav_id={nav_id} allowed={allowed} uri={uri:?}"
         ));
         if let Some(t) = self.tabs.iter_mut().find(|t| t.id == id) {
-            t.loading = true;
-            if allowed && !uri.is_empty() && uri != "about:blank" {
-                t.url = uri;
-                t.is_new_tab = false;
+            if allowed {
+                t.nav_id = nav_id;
+                t.loading = true;
+                if !uri.is_empty() && uri != "about:blank" {
+                    t.url = uri;
+                    t.is_new_tab = false;
+                }
             }
         }
         self.push_state();
@@ -946,15 +955,28 @@ impl App {
         self.push_state();
     }
 
-    fn on_nav_completed(&mut self, id: u64, ok: bool, status: i32) {
-        self.trace(&format!("tab {id} nav completed: ok={ok} status={status}"));
-        if let Some(t) = self.tabs.iter_mut().find(|t| t.id == id) {
-            t.loading = false;
+    fn on_nav_completed(&mut self, id: u64, nav_id: u64, ok: bool, status: i32) {
+        self.trace(&format!(
+            "tab {id} nav completed: nav_id={nav_id} ok={ok} status={status}"
+        ));
+        if let Some(idx) = self.tabs.iter().position(|t| t.id == id) {
+            let current_nav = self.tabs[idx].nav_id;
+            if current_nav != 0 && nav_id != 0 && nav_id != current_nav {
+                self.trace(&format!(
+                    "tab {id} ignoring stale nav_completed (nav_id={nav_id}, current={current_nav})"
+                ));
+                return;
+            }
+            self.tabs[idx].loading = false;
         }
         // WebView2 cancels the initial about:blank navigation when a controller
         // is created and we immediately load a page. That is not a failure, and
         // it must not produce an error page or fail the smoke test.
         let canceled = status == COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED.0;
+        // CONNECTION_ABORTED (status 9 / net::ERR_ABORTED) is emitted when a
+        // navigation is aborted by a redirect/JS replacement, user Stop, or
+        // download handoff — not a network failure.
+        let aborted = status == COREWEBVIEW2_WEB_ERROR_STATUS_CONNECTION_ABORTED.0;
         if let Some(idx) = self.tabs.iter().position(|t| t.id == id) {
             if ok {
                 self.tabs[idx].wants = None;
@@ -963,7 +985,7 @@ impl App {
                 self.retry_navigation(idx);
             }
         }
-        if !ok && !canceled {
+        if !ok && !canceled && !aborted {
             if let Some(idx) = self.tabs.iter().position(|t| t.id == id) {
                 let url = self.tabs[idx].url.clone();
                 if !url.is_empty() && url != "about:blank" {
