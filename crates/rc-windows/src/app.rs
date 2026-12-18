@@ -977,6 +977,11 @@ impl App {
         // navigation is aborted by a redirect/JS replacement, user Stop, or
         // download handoff — not a network failure.
         let aborted = status == COREWEBVIEW2_WEB_ERROR_STATUS_CONNECTION_ABORTED.0;
+        // UNKNOWN (status 0) with ok=false is reported by WebView2 for HTTP
+        // 4xx/5xx responses (e.g. 404, 429 /sorry/index) when built-in error
+        // pages are disabled; preserve the server's response body instead of
+        // overwriting it with a "site can't be reached" page.
+        let http_error = status == COREWEBVIEW2_WEB_ERROR_STATUS_UNKNOWN.0;
         if let Some(idx) = self.tabs.iter().position(|t| t.id == id) {
             if ok {
                 self.tabs[idx].wants = None;
@@ -985,7 +990,7 @@ impl App {
                 self.retry_navigation(idx);
             }
         }
-        if !ok && !canceled && !aborted {
+        if !ok && !canceled && !aborted && !http_error {
             if let Some(idx) = self.tabs.iter().position(|t| t.id == id) {
                 let url = self.tabs[idx].url.clone();
                 if !url.is_empty() && url != "about:blank" {
