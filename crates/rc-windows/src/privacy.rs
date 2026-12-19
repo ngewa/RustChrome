@@ -2,8 +2,9 @@
 //!
 //! Linux can switch WebGL and WebRTC off in the engine. WebView2 cannot, so the
 //! shims in `rc_core::privacy` do that work and this module applies everything
-//! the engine *does* offer: InPrivate profiles, strict tracking prevention,
-//! deny-all permissions and autofill/password saving off.
+//! the engine *does* offer: InPrivate profiles, tracking prevention (balanced
+//! by default, strict in Strict mode), deny-all permissions and
+//! autofill/password saving off.
 //!
 //! # Unsafe contract
 //!
@@ -62,18 +63,34 @@ pub fn configure(webview: &ICoreWebView2, prefs: &Prefs, is_chrome: bool) {
 
         if let Ok(w13) = webview.cast::<ICoreWebView2_13>() {
             if let Ok(profile) = w13.Profile() {
-                // Level lives on Profile3; it is a no-op on runtimes without it.
-                if let Ok(p3) = profile.cast::<ICoreWebView2Profile3>() {
-                    let _ = p3.SetPreferredTrackingPreventionLevel(
-                        COREWEBVIEW2_TRACKING_PREVENTION_LEVEL_STRICT,
-                    );
-                }
+                set_tracking_prevention(webview, prefs.strict);
                 let scheme = if prefs.is_dark() {
                     COREWEBVIEW2_PREFERRED_COLOR_SCHEME_DARK
                 } else {
                     COREWEBVIEW2_PREFERRED_COLOR_SCHEME_LIGHT
                 };
                 let _ = profile.SetPreferredColorScheme(scheme);
+            }
+        }
+    }
+}
+
+/// Apply tracking prevention level for the webview's profile.
+/// Balanced by default so media sites like YouTube keep working; Strict when
+/// the user explicitly enables Strict mode.
+pub fn set_tracking_prevention(webview: &ICoreWebView2, strict: bool) {
+    unsafe {
+        if let Ok(w13) = webview.cast::<ICoreWebView2_13>() {
+            if let Ok(profile) = w13.Profile() {
+                // Level lives on Profile3; it is a no-op on runtimes without it.
+                if let Ok(p3) = profile.cast::<ICoreWebView2Profile3>() {
+                    let level = if strict {
+                        COREWEBVIEW2_TRACKING_PREVENTION_LEVEL_STRICT
+                    } else {
+                        COREWEBVIEW2_TRACKING_PREVENTION_LEVEL_BALANCED
+                    };
+                    let _ = p3.SetPreferredTrackingPreventionLevel(level);
+                }
             }
         }
     }

@@ -765,7 +765,12 @@ impl App {
             Row {
                 name: "Cookies / third-party storage".into(),
                 state: "on".into(),
-                note: "tracking prevention level: strict".into(),
+                note: if strict {
+                    "tracking prevention level: strict"
+                } else {
+                    "tracking prevention level: balanced"
+                }
+                .into(),
             },
             Row {
                 name: "Permissions".into(),
@@ -1350,19 +1355,22 @@ impl App {
 
     fn apply_pref_side_effects(&mut self, key: &str) {
         match key {
-            "theme" | "force_dark" | "antifp" => {
+            "theme" | "force_dark" | "antifp" | "strict" => {
                 if key == "theme" {
                     window::apply_frame_theme(self.hwnd, self.prefs.is_dark());
                 }
                 for idx in 0..self.tabs.len() {
-                    if key == "antifp" {
-                        let ua = if self.prefs.antifp {
-                            Some(self.ua.clone())
-                        } else {
-                            None
-                        };
-                        if let Some(wv) = self.tabs[idx].webview.clone() {
+                    if let Some(wv) = self.tabs[idx].webview.clone() {
+                        if key == "antifp" {
+                            let ua = if self.prefs.antifp {
+                                Some(self.ua.clone())
+                            } else {
+                                None
+                            };
                             privacy::set_user_agent(&wv, ua.as_deref());
+                        }
+                        if key == "strict" {
+                            privacy::set_tracking_prevention(&wv, self.prefs.strict);
                         }
                     }
                     self.reinstall_scripts(idx);
