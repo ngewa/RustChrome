@@ -262,6 +262,7 @@ impl App {
             }
         };
         privacy::configure(&created.webview, &self.prefs, true);
+        webview::set_memory_target(&created.webview, true);
 
         unsafe {
             let mut token = 0i64;
@@ -410,6 +411,7 @@ impl App {
                     None
                 };
                 privacy::set_user_agent(&created.webview, ua.as_deref());
+                webview::set_memory_target(&created.webview, !is_active);
                 let zoom = self.tabs[idx].zoom;
                 unsafe {
                     let _ = created.controller.SetZoomFactor(zoom);
@@ -1096,6 +1098,9 @@ impl App {
                 unsafe {
                     let _ = c.SetIsVisible(i == idx);
                 }
+            }
+            if let Some(wv) = &t.webview {
+                webview::set_memory_target(wv, i != idx);
             }
         }
         if let Some(z) = self.tabs.get(idx).map(|t| t.zoom) {

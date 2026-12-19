@@ -68,9 +68,10 @@ pub fn create_environment() -> Result<ICoreWebView2Environment, String> {
     unsafe {
         let folder = HSTRING::from(user_data_dir().to_string_lossy().to_string());
         let options = CoreWebView2EnvironmentOptions::default();
-        // Strip Edge-only chrome we do not implement and never show.
+        // Strip Edge-only chrome we do not implement and never show, and trim
+        // background/utility processes and renderer count to keep RAM lower.
         options.set_additional_browser_arguments(String::from(
-            "--disable-features=msEdgeSidebarV2,msEdgeShoppingAssistant,msFeedback,msEdgeCollections,UserAgentClientHint --accept-lang=en-US,en --dns-prefetch-disable --no-pings --force-webrtc-ip-handling-policy=disable_non_proxied_udp",
+            "--disable-features=msEdgeSidebarV2,msEdgeShoppingAssistant,msFeedback,msEdgeCollections,UserAgentClientHint --accept-lang=en-US,en --dns-prefetch-disable --no-pings --force-webrtc-ip-handling-policy=disable_non_proxied_udp --disable-background-networking --disable-component-update --disable-sync --disable-extensions --disable-breakpad --process-per-site --renderer-process-limit=4",
         ));
         // Tracking prevention is on by default in this crate; make it explicit.
         options.set_enable_tracking_prevention(true);
@@ -108,6 +109,21 @@ pub fn set_rasterization(ctrl: &ICoreWebView2Controller, scale: f64) {
     unsafe {
         if let Ok(c3) = ctrl.cast::<ICoreWebView2Controller3>() {
             let _ = c3.SetRasterizationScale(scale);
+        }
+    }
+}
+
+/// Hint WebView2 to trim caches and V8 heap for hidden/inactive tabs and the
+/// static chrome UI. No-op on runtimes older than `ICoreWebView2_19` (114+).
+pub fn set_memory_target(webview: &ICoreWebView2, low: bool) {
+    unsafe {
+        if let Ok(w19) = webview.cast::<ICoreWebView2_19>() {
+            let level = if low {
+                COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW
+            } else {
+                COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL
+            };
+            let _ = w19.SetMemoryUsageTargetLevel(level);
         }
     }
 }
